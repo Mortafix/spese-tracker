@@ -94,7 +94,7 @@ export function CashBalanceCards({
                       <Input
                         name="asOfDate"
                         type="date"
-                        defaultValue={cashBalance.asOfDate || today}
+                        defaultValue={today}
                         required
                       />
                     </Field>
