@@ -24,9 +24,11 @@ Compila `.env.local`:
 MONGODB_URI=mongodb://...
 MONGODB_DB=spese_tracker
 APP_USERNAME=admin
-APP_PASSWORD_HASH=<riga-escapata-stampata-dallo-script>
+APP_PASSWORD_HASH=base64:<valore-stampato-dallo-script>
 SESSION_SECRET=<stringa-lunga-random>
 ```
+
+Copia per intero la riga `APP_PASSWORD_HASH=base64:...` generata dallo script. Lo stesso valore funziona nei file `.env` e nelle variabili del server. I vecchi hash bcrypt validi continuano a funzionare. Nei file `.env` i loro caratteri `$` devono essere scritti come `\$`.
 
 Avvia:
 
@@ -61,7 +63,9 @@ APP_PASSWORD_HASH=<hash bcrypt generato con npm run hash-password>
 SESSION_SECRET=<stringa-lunga-random>
 ```
 
-Avvia dietro un reverse proxy HTTPS, ad esempio Nginx, Caddy o Traefik. Il proxy deve inoltrare almeno `Host`, `X-Forwarded-For` e `X-Forwarded-Proto`; applica HSTS, limite dimensione body e rate limit su `POST /login`. L'app include anche un limite in memoria sui tentativi di login per IP e username, pensato per un singolo processo Node.
+Avvia dietro un reverse proxy HTTPS, ad esempio Nginx, Caddy o Traefik. Il proxy deve inoltrare `Host` e impostare `X-Forwarded-For` e `X-Forwarded-Proto` con valori attendibili. Applica HSTS, un limite alla dimensione del corpo e un limite di frequenza su `POST /api/auth/login`. L'app consente cinque tentativi falliti in 15 minuti per IP e nome utente. Il contatore è in memoria e vale per un singolo processo Node.
+
+La sessione dura 30 giorni. In produzione il cookie richiede HTTPS. Se compare “Sessione non salvata”, controlla il protocollo, i permessi dei cookie e che tutte le istanze usino lo stesso `SESSION_SECRET`. Se compare “Accesso non disponibile”, controlla i log del server e le variabili richieste.
 
 Checklist rapida:
 

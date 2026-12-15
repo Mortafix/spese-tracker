@@ -18,18 +18,12 @@ export function sessionCookieOptions() {
   };
 }
 
-export async function isPasswordValid(password: string) {
+export async function validCredentials(username: string, password: string) {
   const hash = getConfiguredPasswordHash();
-
-  if (!hash) {
-    if (process.env.NODE_ENV === "production") {
-      return false;
-    }
-
-    return password === "password";
-  }
-
-  return bcrypt.compare(password, hash);
+  const matches = hash
+    ? await bcrypt.compare(password, hash)
+    : process.env.NODE_ENV !== "production" && password === "password";
+  return matches && username === getConfiguredUsername();
 }
 
 export async function destroySession() {
@@ -37,20 +31,10 @@ export async function destroySession() {
   cookieStore.delete(SESSION_COOKIE);
 }
 
-export async function getSession() {
+export async function requireSession() {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE)?.value;
   const session = await verifySessionToken(token);
-
-  if (!session || session.username !== getConfiguredUsername()) {
-    return null;
-  }
-
-  return session;
-}
-
-export async function requireSession() {
-  const session = await getSession();
 
   if (!session) {
     redirect("/login");

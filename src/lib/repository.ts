@@ -1,4 +1,6 @@
-import { ObjectId, type Collection, type Db } from "mongodb";
+import { MongoServerError, ObjectId, type Collection, type Db } from "mongodb";
+import { cache } from "react";
+import { requireSession } from "@/lib/auth";
 import { demoData, defaultCategories, defaultSettings } from "@/lib/demo-data";
 import { getDb, isMongoConfigured } from "@/lib/mongodb";
 import type {
@@ -136,7 +138,13 @@ async function seedDefaultCategories(categories: Collection<WithMongoId<Category
 }
 
 async function ensureCategoryNameIndex(categories: Collection<WithMongoId<Category>>) {
-  const indexes = await categories.indexes();
+  const indexes = await categories.indexes().catch((error: unknown) => {
+    // On first login createIndex below will also create the collection.
+    if (error instanceof MongoServerError && error.codeName === "NamespaceNotFound") {
+      return [];
+    }
+    throw error;
+  });
   const legacyNameIndex = indexes.find((index) => index.name === "name_1" && !index.unique);
 
   if (legacyNameIndex) {
@@ -194,7 +202,9 @@ async function ensureDefaults(db: Db) {
   }
 }
 
-export async function getAppData(): Promise<AppData> {
+export const getAppData = cache(async function getAppData(): Promise<AppData> {
+  await requireSession();
+
   if (!isMongoConfigured()) {
     return demoData;
   }
@@ -267,7 +277,7 @@ export async function getAppData(): Promise<AppData> {
     cashBalances: cashBalances.map(mapMongoDoc) as CashBalance[],
     oneTimePayments: oneTimePayments.map(mapMongoDoc) as OneTimePayment[],
   };
-}
+});
 
 export async function getWritableDb() {
   const db = await getDb();

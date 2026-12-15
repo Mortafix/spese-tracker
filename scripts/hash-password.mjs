@@ -8,10 +8,5 @@ if (!password) {
 }
 
 const hash = await bcrypt.hash(password, 12);
-const escapedHash = hash.replaceAll("$", "\\$");
-
-console.log("Raw hash:");
-console.log(hash);
-console.log("");
-console.log("Paste this in .env.local:");
-console.log(`APP_PASSWORD_HASH=${escapedHash}`);
+// Avoid variable expansion of bcrypt's dollar signs in .env files and shells.
+console.log(`APP_PASSWORD_HASH=base64:${Buffer.from(hash).toString("base64")}`);

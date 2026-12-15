@@ -30,7 +30,17 @@ export function getConfiguredUsername() {
 }
 
 export function getConfiguredPasswordHash() {
-  return readProductionEnv("APP_PASSWORD_HASH");
+  const configured = readProductionEnv("APP_PASSWORD_HASH");
+  if (!configured) return;
+
+  // Keep accepting existing bcrypt values, both literal and escaped.
+  const hash = configured.startsWith("base64:")
+    ? Buffer.from(configured.slice(7), "base64").toString("utf8")
+    : configured.replaceAll("\\$", "$");
+  if (!/^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(hash)) {
+    throw new Error("APP_PASSWORD_HASH must be a valid bcrypt hash.");
+  }
+  return hash;
 }
 
 export function getConfiguredSessionSecret() {

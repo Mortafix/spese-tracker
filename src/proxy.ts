@@ -1,33 +1,31 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getConfiguredUsername, validateProductionConfig } from "@/lib/config";
+import { loginDestination } from "@/lib/login";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/session";
 
-const PUBLIC_PATHS = ["/login", "/api/auth/login"];
-
 export async function proxy(request: NextRequest) {
-  validateProductionConfig();
-
-  const { pathname } = request.nextUrl;
-  const isPublicPath = PUBLIC_PATHS.includes(pathname);
-  const token = request.cookies.get(SESSION_COOKIE)?.value;
-  const session = await verifySessionToken(token);
-  const isAuthenticated = session?.username === getConfiguredUsername();
-
-  if (isPublicPath) {
-    if (isAuthenticated) {
-      return NextResponse.redirect(new URL("/dashboard", request.url));
-    }
-
+  const { pathname, search, searchParams } = request.nextUrl;
+  // POST handlers and Server Actions perform their own authorization.
+  // Never replay their request bodies through a navigation redirect.
+  if (request.method !== "GET" && request.method !== "HEAD") {
     return NextResponse.next();
   }
 
-  if (!isAuthenticated) {
-    const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("next", pathname);
-    return NextResponse.redirect(loginUrl);
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  const session = await verifySessionToken(token);
+  let destination: URL;
+  if (pathname === "/login") {
+    if (!session) return NextResponse.next();
+    destination = new URL(loginDestination(searchParams.get("next")), request.url);
+  } else {
+    if (session) return NextResponse.next();
+    destination = new URL("/login", request.url);
+    destination.searchParams.set("next", loginDestination(pathname + search));
+    if (token) destination.searchParams.set("error", "expired");
   }
 
-  return NextResponse.next();
+  return NextResponse.redirect(destination, {
+    headers: { "Cache-Control": "private, no-store" },
+  });
 }
 
 export const config = {

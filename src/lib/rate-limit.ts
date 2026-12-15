@@ -44,9 +44,11 @@ export function loginRateLimitKey(ipAddress: string, username: string) {
   return `${normalizePart(ipAddress)}:${normalizePart(username)}`;
 }
 
-export function isLoginRateLimited(key: string, now = Date.now()) {
+export function loginRetryAfter(key: string, now = Date.now()) {
   const attempt = currentAttempt(key, now);
-  return Boolean(attempt && attempt.count >= LOGIN_MAX_ATTEMPTS);
+  return attempt && attempt.count >= LOGIN_MAX_ATTEMPTS
+    ? Math.ceil((attempt.resetAt - now) / 1000)
+    : 0;
 }
 
 export function recordFailedLogin(key: string, now = Date.now()) {

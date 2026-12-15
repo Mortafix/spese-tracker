@@ -1,75 +1,81 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { isPasswordValid, sessionCookieOptions } from "@/lib/auth";
-import { getConfiguredUsername } from "@/lib/config";
+import { sessionCookieOptions, validCredentials } from "@/lib/auth";
+import { validateProductionConfig } from "@/lib/config";
+import { loginDestination, type loginErrors } from "@/lib/login";
 import {
   clearLoginAttempts,
-  isLoginRateLimited,
   loginRateLimitKey,
+  loginRetryAfter,
   recordFailedLogin,
 } from "@/lib/rate-limit";
-import { SESSION_COOKIE, signSessionToken } from "@/lib/session";
+import { SESSION_COOKIE, signSessionToken, verifySessionToken } from "@/lib/session";
 
-function clientIpFromHeaders(requestHeaders: Headers) {
-  const forwardedFor = requestHeaders.get("x-forwarded-for");
-
-  if (forwardedFor) {
-    return forwardedFor.split(",")[0]?.trim() || "unknown";
-  }
-
+function clientIp(headers: Headers) {
   return (
-    requestHeaders.get("x-real-ip") ||
-    requestHeaders.get("cf-connecting-ip") ||
+    headers.get("x-forwarded-for")?.split(",")[0].trim() ||
+    headers.get("x-real-ip") ||
+    headers.get("cf-connecting-ip") ||
     "unknown"
   );
 }
 
-function safeNextPath(value: FormDataEntryValue | null) {
-  const raw = String(value || "/dashboard");
-
-  if (!raw.startsWith("/") || raw.startsWith("//")) {
-    return "/dashboard";
-  }
-
-  return raw;
-}
-
-function loginRedirect(request: NextRequest, error: string, nextPath: string) {
-  const loginUrl = new URL("/login", request.url);
-  loginUrl.searchParams.set("error", error);
-  loginUrl.searchParams.set("next", nextPath);
-  return NextResponse.redirect(loginUrl, 303);
-}
-
 export async function POST(request: NextRequest) {
-  const formData = await request.formData();
-  const username = String(formData.get("username") || "").trim();
-  const password = String(formData.get("password") || "");
-  const nextPath = safeNextPath(formData.get("next"));
-  const attemptKey = loginRateLimitKey(
-    clientIpFromHeaders(request.headers),
-    username,
-  );
-
-  if (isLoginRateLimited(attemptKey)) {
-    return loginRedirect(request, "rate_limited", nextPath);
+  const site = request.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin" && site !== "none") {
+    return new NextResponse(null, { status: 403 });
   }
 
-  if (
-    username !== getConfiguredUsername() ||
-    !(await isPasswordValid(password))
-  ) {
-    recordFailedLogin(attemptKey);
-    return loginRedirect(request, "1", nextPath);
+  const form = await request.formData().catch(() => null);
+  const next = loginDestination(form?.get("next"));
+  const asJson = request.headers.get("accept")?.includes("application/json");
+
+  function respond(status: number, error?: keyof typeof loginErrors, retryAfter?: number) {
+    const headers = new Headers({ "Cache-Control": "private, no-store" });
+    if (retryAfter) headers.set("Retry-After", String(retryAfter));
+
+    // The browser must send the cookie back before the proxy grants access.
+    // Relative locations also keep the public host and port behind a reverse proxy.
+    const params = new URLSearchParams({ next });
+    if (error) params.set("error", error);
+    else params.set("check", "1");
+    const location = `/login?${params}`;
+
+    if (asJson) {
+      return NextResponse.json(error ? { error } : { location }, { status, headers });
+    }
+    headers.set("Location", location);
+    return new NextResponse(null, { status: 303, headers });
   }
 
-  clearLoginAttempts(attemptKey);
+  const name = form?.get("username");
+  const username = typeof name === "string" ? name.trim() : "";
+  const password = form?.get("password");
+  if (!username || typeof password !== "string" || !password) {
+    return respond(400, "invalid");
+  }
 
-  const response = NextResponse.redirect(new URL(nextPath, request.url), 303);
-  response.cookies.set({
-    name: SESSION_COOKIE,
-    value: await signSessionToken(username),
-    ...sessionCookieOptions(),
-  });
+  try {
+    validateProductionConfig();
+    if (await verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value)) {
+      return respond(200);
+    }
 
-  return response;
+    const key = loginRateLimitKey(clientIp(request.headers), username);
+    const retryAfter = loginRetryAfter(key);
+    if (retryAfter) return respond(429, "limited", retryAfter);
+
+    if (!(await validCredentials(username, password))) {
+      recordFailedLogin(key);
+      return respond(401, "invalid");
+    }
+
+    const token = await signSessionToken();
+    const response = respond(200);
+    response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
+    clearLoginAttempts(key);
+    return response;
+  } catch (error) {
+    console.error("Login unavailable", error);
+    return respond(503, "unavailable");
+  }
 }
